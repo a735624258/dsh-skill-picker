@@ -16,6 +16,8 @@
  */
 
 import React, { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { contextMenuPosition } from './context-menu.js'
 import fuzzysort from 'fuzzysort'
 import { pinyin } from 'pinyin-pro'
 
@@ -533,7 +535,11 @@ const noticeStyle = {
 const menuStyle = {
   position: 'fixed',
   zIndex: 2147483000,
-  minWidth: '196px',
+  width: '208px',
+  maxWidth: 'calc(100vw - 16px)',
+  maxHeight: 'calc(100vh - 16px)',
+  boxSizing: 'border-box',
+  overflowY: 'auto',
   padding: '4px',
   borderRadius: '10px',
   border: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.35))',
@@ -821,10 +827,7 @@ function SkillPickerButton(props) {
    * `event` may be a mouse or a touch event; both carry clientX/clientY.
    */
   const openMenu = (event, skill, disabled) => {
-    const width = 208
-    const height = disabled ? 84 : 168
-    const x = Math.max(8, Math.min(event.clientX, (window.innerWidth || 1024) - width - 8))
-    const y = Math.max(8, Math.min(event.clientY, (window.innerHeight || 768) - height - 8))
+    const { x, y } = contextMenuPosition(event.clientX, event.clientY, window.innerWidth, window.innerHeight, disabled)
     setMenu({ x, y, skill, disabled })
   }
 
@@ -1255,10 +1258,8 @@ function SkillPickerButton(props) {
                   {view === 'off' ? '← 全部技能' : `已关闭 ${disabledSkills.length}`}
                 </span>
               </div>
-              {/* The actions menu. Rendered here (not inside the row) so it can
-                  be positioned against the viewport and never clipped by the
-                  list's own scrolling. */}
-              {menu !== undefined && (
+              {/* A body portal keeps viewport coordinates independent of transformed ancestors. */}
+              {menu !== undefined && createPortal(
                 <div
                   style={{ ...menuStyle, left: `${menu.x}px`, top: `${menu.y}px` }}
                   onPointerDown={(event) => event.stopPropagation()}
@@ -1321,7 +1322,7 @@ function SkillPickerButton(props) {
                       卸载（移入备份，可撤回）
                     </div>
                   )}
-                </div>
+                </div>, document.body
               )}
             </>
           )}
