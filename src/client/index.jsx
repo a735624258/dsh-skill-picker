@@ -16,8 +16,10 @@
  */
 
 import React, { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import fuzzysort from 'fuzzysort'
 import { pinyin } from 'pinyin-pro'
+import { computePanelPlacement, isOutsideElement, observePanelAnchor } from './panel-placement.js'
 
 import { sessionIdOf, useWorkspaceCwd } from './session-view.js'
 import { SHARED_STATE_EVENT, pushSharedState, syncSharedState } from './shared-state.js'
@@ -369,19 +371,17 @@ const FONT_FAMILY = 'var(--dsw-font-family, -apple-system, BlinkMacSystemFont, "
 /**
  * Panel placement.
  *
- * Fixed (not absolute) and anchored to the RIGHT EDGE OF THE WINDOW, with the
- * vertical offset measured from the ⚡ button so it still opens just above the
- * composer.
- *
- * Why not `absolute; right: 0` on the button's own wrapper — which is what it
- * used to be: the ⚡ sits next to the model picker, well left of the composer's
- * right edge, so the panel was right-aligned to *that* and threw itself across
- * the middle of the conversation, covering the text. This was spotted it.
+ * Fixed and portaled to `document.body` so the panel escapes `.composerSeat`'s
+ * sticky stacking context (z-index: 7) and renders above an expanded sidebar.
+ * On desktop viewports it tracks the left edge of any right sidebar via the
+ * composer column's right edge (`[class*="composerSeat"]`) rather than the
+ * window right edge; on narrow viewports (<768px) it falls back to `right: 8`
+ * with `maxWidth: calc(100vw - 16px)`.
  */
 const popoverStyle = {
   position: 'fixed',
-  right: '24px',
   width: '340px',
+  maxWidth: 'calc(100vw - 16px)',
   maxHeight: '320px',
   display: 'flex',
   flexDirection: 'column',
@@ -656,15 +656,38 @@ function SkillPickerButton(props) {
   const [pinned, setPinned] = useState(() => loadPinned())
   const [active, setActive] = useState(0)
   const boxRef = useRef(null)
+  const panelRef = useRef(null)
   const itemRefs = useRef([])
   /** Pending long-press timer for the touch path (see the menu below). */
   const longPressRef = useRef(0)
   /**
-   * Distance from the window bottom to the panel's bottom edge, measured from
-   * the ⚡ button each time the panel opens. See `popoverStyle`: the horizontal
-   * anchor is the window's right edge, only the height follows the button.
+   * Panel coordinates measured from the ⚡ button (vertical) and the composer
+   * column `[class*="composerSeat"]` (horizontal on desktop), recalculated when
+   * opening, resizing, or toggling the right sidebar.
    */
   const [panelBottom, setPanelBottom] = useState(88)
+  const [panelRight, setPanelRight] = useState(24)
+
+  const measurePanel = useCallback(() => {
+    const el = boxRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    const seat = el.closest('[class*="composerSeat"]')
+    const { bottom, right } = computePanelPlacement({
+      innerWidth: window.innerWidth,
+      innerHeight: window.innerHeight,
+      buttonRect: rect,
+      seatRect: seat ? seat.getBoundingClientRect() : null,
+    })
+    setPanelBottom(bottom)
+    setPanelRight(right)
+  }, [])
+
+  useEffect(() => {
+    if (!open) return
+    measurePanel()
+    return observePanelAnchor(boxRef.current, measurePanel)
+  }, [open, measurePanel])
 
   // The usage store is shared with the official `/` menu: picks made there go
   // through window.__dshSkillPickerTrack (localStorage only). Refresh this
@@ -875,11 +898,7 @@ function SkillPickerButton(props) {
     if (!open) {
       // Measure before opening so the panel is already in place on its first
       // paint (no visible jump).
-      const el = boxRef.current
-      if (el !== null) {
-        const rect = el.getBoundingClientRect()
-        setPanelBottom(Math.max(64, Math.round(window.innerHeight - rect.top + 8)))
-      }
+      measurePanel()
       // Pull first: a pin or a pick made on another client (desktop ↔ web ↔
       // phone) should be visible the moment this panel opens. The pull fires
       // SHARED_STATE_EVENT, which is what refreshes `usage`/`pinned` here.
@@ -943,7 +962,7 @@ function SkillPickerButton(props) {
   useEffect(() => {
     if (!open) return
     const onDown = (event) => {
-      if (boxRef.current !== null && !boxRef.current.contains(event.target)) setOpen(false)
+      if (isOutsideElement(event.target, boxRef.current, panelRef.current)) setOpen(false)
     }
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)
@@ -1047,8 +1066,8 @@ function SkillPickerButton(props) {
       >
         <BoltIcon />
       </button>
-      {open && (
-        <div style={{ ...popoverStyle, bottom: `${panelBottom}px` }}>
+      {open && createPortal(
+        <div ref={panelRef} data-dsh-skill-picker="1" style={{ ...popoverStyle, right: `${panelRight}px`, bottom: `${panelBottom}px` }}>
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -1325,7 +1344,7 @@ function SkillPickerButton(props) {
               )}
             </>
           )}
-        </div>
+        </div>, document.body
       )}
     </div>
   )
