@@ -20,6 +20,7 @@ import fuzzysort from 'fuzzysort'
 import { pinyin } from 'pinyin-pro'
 
 import { sessionIdOf, useWorkspaceCwd } from './session-view.js'
+import { installShortcut } from './shortcut.js'
 import { SHARED_STATE_EVENT, pushSharedState, syncSharedState } from './shared-state.js'
 import { installSlashFuzzy, slashEnhancementMode, warmSlashSkill } from './slash-source.js'
 
@@ -656,6 +657,7 @@ function SkillPickerButton(props) {
   const [pinned, setPinned] = useState(() => loadPinned())
   const [active, setActive] = useState(0)
   const boxRef = useRef(null)
+  const searchRef = useRef(null)
   const itemRefs = useRef([])
   /** Pending long-press timer for the touch path (see the menu below). */
   const longPressRef = useRef(0)
@@ -895,6 +897,15 @@ function SkillPickerButton(props) {
     setOpen(!open)
   }
 
+  useEffect(() => installShortcut(
+    document,
+    () => {
+      try { return localStorage.getItem('dsh-skill-picker:shortcut') ?? 'Alt+K' } catch { return 'Alt+K' }
+    },
+    () => boxRef.current !== null && boxRef.current.getClientRects().length > 0,
+    () => { if (open) searchRef.current?.focus(); else toggle() },
+  ))
+
   const pick = (name) => {
     // Draft source: the render-time mirror of the live input store (see the
     // `draftRef` sync above). Appending onto anything else risks overwriting
@@ -1025,6 +1036,8 @@ function SkillPickerButton(props) {
     } else if (event.key === 'Escape') {
       event.preventDefault()
       setOpen(false)
+      const from = boxRef.current
+      window.requestAnimationFrame(() => focusComposer(from))
     }
   }
 
@@ -1050,6 +1063,7 @@ function SkillPickerButton(props) {
       {open && (
         <div style={{ ...popoverStyle, bottom: `${panelBottom}px` }}>
           <input
+            ref={searchRef}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={onKeyDown}
