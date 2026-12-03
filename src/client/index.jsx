@@ -17,7 +17,7 @@
 
 import React, { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { contextMenuPosition } from './context-menu.js'
+import { contextMenuPosition, isOutsidePicker, visibleViewport } from './context-menu.js'
 import fuzzysort from 'fuzzysort'
 import { pinyin } from 'pinyin-pro'
 
@@ -536,8 +536,6 @@ const menuStyle = {
   position: 'fixed',
   zIndex: 2147483000,
   width: '208px',
-  maxWidth: 'calc(100vw - 16px)',
-  maxHeight: 'calc(100vh - 16px)',
   boxSizing: 'border-box',
   overflowY: 'auto',
   padding: '4px',
@@ -662,6 +660,7 @@ function SkillPickerButton(props) {
   const [pinned, setPinned] = useState(() => loadPinned())
   const [active, setActive] = useState(0)
   const boxRef = useRef(null)
+  const menuRef = useRef(null)
   const itemRefs = useRef([])
   /** Pending long-press timer for the touch path (see the menu below). */
   const longPressRef = useRef(0)
@@ -827,8 +826,9 @@ function SkillPickerButton(props) {
    * `event` may be a mouse or a touch event; both carry clientX/clientY.
    */
   const openMenu = (event, skill, disabled) => {
-    const { x, y } = contextMenuPosition(event.clientX, event.clientY, window.innerWidth, window.innerHeight, disabled)
-    setMenu({ x, y, skill, disabled })
+    const viewport = visibleViewport(window)
+    const { x, y } = contextMenuPosition(event.clientX, event.clientY, viewport, disabled)
+    setMenu({ x, y, skill, disabled, viewport })
   }
 
   // Close the menu on any outside interaction — the same contract as a native
@@ -847,11 +847,15 @@ function SkillPickerButton(props) {
     document.addEventListener('keydown', onKey)
     window.addEventListener('blur', close)
     window.addEventListener('resize', close)
+    window.visualViewport?.addEventListener('resize', close)
+    window.visualViewport?.addEventListener('scroll', close)
     return () => {
       document.removeEventListener('pointerdown', close)
       document.removeEventListener('keydown', onKey)
       window.removeEventListener('blur', close)
       window.removeEventListener('resize', close)
+      window.visualViewport?.removeEventListener('resize', close)
+      window.visualViewport?.removeEventListener('scroll', close)
     }
   }, [menu])
 
@@ -946,7 +950,7 @@ function SkillPickerButton(props) {
   useEffect(() => {
     if (!open) return
     const onDown = (event) => {
-      if (boxRef.current !== null && !boxRef.current.contains(event.target)) setOpen(false)
+      if (isOutsidePicker(event.target, boxRef.current, menuRef.current)) setOpen(false)
     }
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)
@@ -1261,7 +1265,8 @@ function SkillPickerButton(props) {
               {/* A body portal keeps viewport coordinates independent of transformed ancestors. */}
               {menu !== undefined && createPortal(
                 <div
-                  style={{ ...menuStyle, left: `${menu.x}px`, top: `${menu.y}px` }}
+                  ref={menuRef}
+                  style={{ ...menuStyle, left: `${menu.x}px`, top: `${menu.y}px`, maxWidth: `${Math.max(0, menu.viewport.width - 16)}px`, maxHeight: `${Math.max(0, menu.viewport.height - 16)}px` }}
                   onPointerDown={(event) => event.stopPropagation()}
                 >
                   <div style={menuHeaderStyle}>{`/${menu.skill.name}`}</div>
