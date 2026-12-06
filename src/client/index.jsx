@@ -1458,6 +1458,11 @@ export function apply(ctx) {
 
   // Take the official `/` source over at runtime (issue #14): the same three
   // upgrades the file patch applies, without writing to disk.
+  //
+  // `list` powers the fallback source: DSH 0.2.3+ ships `dsh-client-ui-skill`
+  // as an optional row a plain profile does not load, which leaves the `/` menu
+  // with no skill group at all. When the official source never registers, the
+  // takeover registers this list as its own `/` source instead.
   ctx.effect(() => {
     const inputTriggers = ctx.inputTriggers ?? ctx.get?.('inputTriggers')
     if (inputTriggers === undefined) return () => {}
@@ -1468,6 +1473,7 @@ export function apply(ctx) {
       // `order: 2` (official) → `-1`: the skill group sorts above commands.
       order: -1,
       onPick: trackPick,
+      list: (session) => listSkills(session?.sessionId),
     })
   }, 'dsh-skill-picker: runtime takeover of the official / skill source')
 }
