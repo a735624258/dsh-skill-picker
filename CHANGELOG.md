@@ -33,7 +33,7 @@ DSH Desktop 2.0.23+ 在输入行祖先链上出现了 `transform` / `backdrop-fi
 
 ### 改了什么
 
-- `src/client/index.jsx`：菜单包一层 `createPortal(…, document.body)`，定位与样式不变；React portal 事件仍冒泡回组件树，关闭逻辑与菜单项处理零改动。依赖的 `react-dom` 由宿主提供（构建 external，`dsh-better-sidebar` 同款用法）。
+- `src/client/index.jsx`：菜单包一层 `createPortal(…, document.body)`，定位与样式不变；React portal 事件仍冒泡回组件树，关闭逻辑与菜单项处理零改动。依赖的 `react-dom` 由宿主提供（构建 external，`dsh-better-sidebar` 同款用法）；取不到时（老内核）退回内联渲染，不会连累整个 client bundle 加载失败。
 - 兼容表补 `0.2.2-rc.3`、`0.3.0-rc.1: compatible`（均隔离实例实测）。
 
 ## v0.5.29 — 官方插件页显示中文名（补 locale 元信息）

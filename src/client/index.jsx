@@ -16,13 +16,26 @@
  */
 
 import React, { Fragment, useCallback, useEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import fuzzysort from 'fuzzysort'
 import { pinyin } from 'pinyin-pro'
 
 import { sessionIdOf, useWorkspaceCwd } from './session-view.js'
 import { SHARED_STATE_EVENT, pushSharedState, syncSharedState } from './shared-state.js'
 import { installSlashFuzzy, slashEnhancementMode, warmSlashSkill } from './slash-source.js'
+
+// react-dom is optional: every kernel that has the #17 containing-block bug
+// (DSH Desktop 2.0.23+, kernel 0.3.x) exposes it to client plugins, but older
+// kernels may not. Require it defensively so an old host falls back to the
+// inline menu instead of failing to load the whole client bundle.
+let createPortal = null
+try {
+  createPortal = require('react-dom').createPortal
+} catch {
+  createPortal = null
+}
+
+/** Portal to <body> when react-dom is available; otherwise render in place. */
+const portal = (node) => (createPortal ? createPortal(node, document.body) : node)
 
 /** Required services: slot registry, host connection (official skills API), sessions (workspace cwd fallback), input triggers (/ fuzzy source). */
 export const inject = ['slots', 'connection', 'sessions', 'inputTriggers']
@@ -1267,8 +1280,9 @@ function SkillPickerButton(props) {
                   far off-cursor and stretched the page blank. On body the
                   fixed basis is the viewport everywhere. React portals keep
                   bubbling to this component, so the close-on-outside and item
-                  handlers below are unchanged. */}
-              {menu !== undefined && createPortal(
+                  handlers below are unchanged. (portal() falls back to inline
+                  rendering on a host that does not expose react-dom.) */}
+              {menu !== undefined && portal(
                 <div
                   style={{ ...menuStyle, left: `${menu.x}px`, top: `${menu.y}px` }}
                   onPointerDown={(event) => event.stopPropagation()}
@@ -1331,7 +1345,7 @@ function SkillPickerButton(props) {
                       卸载（移入备份，可撤回）
                     </div>
                   )}
-                </div>, document.body)}
+                </div>)}
             </>
           )}
         </div>
