@@ -16,6 +16,7 @@
  */
 
 import React, { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { contextMenuPosition, visibleViewport } from './context-menu.js'
 import fuzzysort from 'fuzzysort'
 import { pinyin } from 'pinyin-pro'
 import { computePanelPlacement, isOutsideElement, observePanelAnchor } from './panel-placement.js'
@@ -548,7 +549,9 @@ const noticeStyle = {
 const menuStyle = {
   position: 'fixed',
   zIndex: 2147483000,
-  minWidth: '196px',
+  width: '208px',
+  boxSizing: 'border-box',
+  overflowY: 'auto',
   padding: '4px',
   borderRadius: '10px',
   border: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.35))',
@@ -673,6 +676,7 @@ function SkillPickerButton(props) {
   const boxRef = useRef(null)
   const searchRef = useRef(null)
   const panelRef = useRef(null)
+  const menuRef = useRef(null)
   const itemRefs = useRef([])
   /** Pending long-press timer for the touch path (see the menu below). */
   const longPressRef = useRef(0)
@@ -860,11 +864,9 @@ function SkillPickerButton(props) {
    * `event` may be a mouse or a touch event; both carry clientX/clientY.
    */
   const openMenu = (event, skill, disabled) => {
-    const width = 208
-    const height = disabled ? 84 : 168
-    const x = Math.max(8, Math.min(event.clientX, (window.innerWidth || 1024) - width - 8))
-    const y = Math.max(8, Math.min(event.clientY, (window.innerHeight || 768) - height - 8))
-    setMenu({ x, y, skill, disabled })
+    const viewport = visibleViewport(window)
+    const { x, y } = contextMenuPosition(event.clientX, event.clientY, viewport, disabled)
+    setMenu({ x, y, skill, disabled, viewport })
   }
 
   // Close the menu on any outside interaction — the same contract as a native
@@ -883,11 +885,15 @@ function SkillPickerButton(props) {
     document.addEventListener('keydown', onKey)
     window.addEventListener('blur', close)
     window.addEventListener('resize', close)
+    window.visualViewport?.addEventListener('resize', close)
+    window.visualViewport?.addEventListener('scroll', close)
     return () => {
       document.removeEventListener('pointerdown', close)
       document.removeEventListener('keydown', onKey)
       window.removeEventListener('blur', close)
       window.removeEventListener('resize', close)
+      window.visualViewport?.removeEventListener('resize', close)
+      window.visualViewport?.removeEventListener('scroll', close)
     }
   }, [menu])
 
@@ -987,7 +993,7 @@ function SkillPickerButton(props) {
   useEffect(() => {
     if (!open) return
     const onDown = (event) => {
-      if (isOutsideElement(event.target, boxRef.current, panelRef.current)) setOpen(false)
+      if (isOutsideElement(event.target, boxRef.current, panelRef.current, menuRef.current)) setOpen(false)
     }
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)
@@ -1317,7 +1323,8 @@ function SkillPickerButton(props) {
                   rendering on a host that does not expose react-dom.) */}
               {menu !== undefined && portal(
                 <div
-                  style={{ ...menuStyle, left: `${menu.x}px`, top: `${menu.y}px` }}
+                  ref={menuRef}
+                  style={{ ...menuStyle, left: `${menu.x}px`, top: `${menu.y}px`, maxWidth: `${Math.max(0, menu.viewport.width - 16)}px`, maxHeight: `${Math.max(0, menu.viewport.height - 16)}px` }}
                   onPointerDown={(event) => event.stopPropagation()}
                 >
                   <div style={menuHeaderStyle}>{`/${menu.skill.name}`}</div>

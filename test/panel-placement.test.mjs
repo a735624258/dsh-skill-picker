@@ -102,5 +102,5 @@ test('SkillPickerButton portals panel into document.body with composerSeat ancho
   assert.ok(source.includes("closest('[class*=\"composerSeat\"]')"))
   assert.match(source, /maxWidth:\s*'calc\(100vw - 16px\)'/)
   assert.match(source, /observePanelAnchor\(/)
-  assert.match(source, /isOutsideElement\(event\.target,\s*boxRef\.current,\s*panelRef\.current\)/)
+  assert.match(source, /isOutsideElement\(event\.target,\s*boxRef\.current,\s*panelRef\.current,\s*menuRef\.current\)/)
 })
