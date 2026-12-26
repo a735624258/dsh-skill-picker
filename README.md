@@ -62,16 +62,19 @@ DSH 本来就会认 `/技能名` 这个手势 —— 你在消息里写 `/ji-zha
 
 ## 4、安装
 
-### 4.1 三条路，按需要选一条
+### 4.1 按使用环境安装
 
-1. **安装 v0.6.0**。从 [GitHub Release](https://github.com/a735624258/dsh-skill-picker/releases/tag/v0.6.0) 下载 `dsh-skill-picker-0.6.0.tgz`，在下载目录运行以下命令。桌面端把 `web` 改成对应的 `desktop` 配置。
+**桌面端**请在 DeepSeek Harness 的插件管理页查找 `dsh-skill-picker`，安装或更新后核对版本号。DSH 0.3.0-rc.4 的 `desktop` 配置由 Electron 管理，命令行无法修改。
+
+**网页端**请用 DSH 的插件命令。宿主提供运行依赖，在空目录直接运行 `npm install` 可能遇到依赖冲突。
+
+1. **从 [npm](https://www.npmjs.com/package/dsh-skill-picker/v/0.6.0) 安装指定版本**
+   ```sh
+   dsh plugin --profile web add dsh-skill-picker@0.6.0
+   ```
+2. **从安装包安装**。从 [GitHub Release](https://github.com/a735624258/dsh-skill-picker/releases/tag/v0.6.0) 下载 `dsh-skill-picker-0.6.0.tgz`，在下载目录运行以下命令。
    ```sh
    dsh plugin --profile web add ./dsh-skill-picker-0.6.0.tgz
-   ```
-2. **从 npm 安装**。先查看可用版本。如果尚未列出 0.6.0，请用上面的安装包。
-   ```sh
-   npm view dsh-skill-picker versions
-   dsh plugin --profile web add dsh-skill-picker@0.6.0
    ```
 3. **要改代码** —— clone 下来用 link 模式装
    ```sh
