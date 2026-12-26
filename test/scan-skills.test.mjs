@@ -15,7 +15,9 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
-import { scanSkills } from '../src/index.js'
+import { readFile } from 'node:fs/promises'
+import { projectKeySuffix } from '../src/manager-policy.js'
+import { scanSkills, scanCatalog } from '../src/index.js'
 
 /** Windows needs a junction (no admin/developer mode); POSIX uses a dir link. */
 const LINK_TYPE = process.platform === 'win32' ? 'junction' : 'dir'
@@ -208,5 +210,50 @@ test('`disable-model-invocation: true` keeps the skill user-invocable', async ()
     await writeSkillWithMeta(path.join(dir, 'model-blocked'), 'model-blocked', ['disable-model-invocation: true'])
 
     assert.deepEqual((await scanSkills()).map((skill) => skill.name), ['model-blocked'])
+  })
+})
+
+test('manager v1: filter by source and name, keep permitted duplicates, never rewrite state', async () => {
+  await withTempHome(async ({ home, agentsHome, dshHome }) => {
+    const user = path.join(dshHome, 'skills')
+    const agent = path.join(agentsHome, 'skills')
+    const cwd = path.join(home, 'project')
+    await writeSkill(path.join(user, 'shared'), 'shared')
+    await writeSkill(path.join(agent, 'shared'), 'shared', 'visible')
+    await writeSkill(path.join(user, 'one'), 'one')
+    await writeSkill(path.join(user, 'two'), 'two')
+    await writeSkill(path.join(cwd, '.agents/skills', 'three'), 'three')
+    await writeSkill(path.join(cwd, '.dsh/skills', 'four'), 'four')
+    const suffix = await projectKeySuffix(cwd)
+    const json = JSON.stringify({
+      version: 1,
+      sources: { dsh: false, [`project-agents:${suffix}`]: false },
+      sourceSelections: { dsh: { rootPath: user, names: ['two'] } },
+      disabledSkills: { [`project-dsh:${suffix}`]: ['four'] },
+    })
+    const dir = path.join(dshHome, 'skills-manager')
+    await mkdir(dir)
+    const file = path.join(dir, 'state.json')
+    await writeFile(file, json)
+    const { skills, hidden } = await scanCatalog(cwd)
+    assert.deepEqual(skills.map(s => s.name), ['shared', 'two'])
+    assert.equal(skills[0].description, 'visible')
+    assert.deepEqual(hidden.sort(), ['four', 'one', 'three'])
+    assert.equal(await readFile(file, 'utf8'), json)
+    await writeFile(file, JSON.stringify({ version: 1, disabledSkills: { dsh: ['one'] } }))
+    assert.deepEqual((await scanCatalog(cwd)).hidden, ['one'])
+  })
+})
+
+test('missing, invalid or unknown manager state leaves ordinary skills intact', async () => {
+  await withTempHome(async ({ dshHome }) => {
+    const dir = path.join(dshHome, 'skills-manager')
+    await mkdir(dir)
+    await writeSkill(path.join(dshHome, 'skills/demo'), 'demo')
+    for (const value of [undefined, 'broken', '{"version":2,"sources":{"dsh":false}}']) {
+      if (value) await writeFile(path.join(dir, 'state.json'), value)
+      assert.equal((await scanSkills())[0].name, 'demo')
+      assert.deepEqual(await scanCatalog(undefined, true), { hidden: [] })
+    }
   })
 })

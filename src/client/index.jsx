@@ -26,6 +26,23 @@ import { installShortcut } from './shortcut.js'
 import { SHARED_STATE_EVENT, pushSharedState, syncSharedState } from './shared-state.js'
 import { installSlashFuzzy, slashEnhancementMode, warmSlashSkill } from './slash-source.js'
 import { t } from './locale.js'
+import { createExtensions, validItem } from './extensions.js'
+import { createVisibility } from './visibility.js'
+
+const extensions = createExtensions()
+const visibility = createVisibility()
+
+async function readCatalog(cwd) {
+  const query = cwd ? '?cwd=' + encodeURIComponent(cwd) : ''
+  const res = await fetch('/dsh-skill-picker/skills' + query, {
+    headers: { accept: 'application/json' }, signal: AbortSignal.timeout(5000),
+  })
+  const data = await res.json()
+  if (!res.ok || !data.ok || !Array.isArray(data.skills)) throw new Error(data.error || 'invalid catalog')
+  visibility.update(cwd, data)
+  return data
+}
+
 
 // react-dom is optional: every kernel that has the #17 containing-block bug
 // (DSH Desktop 2.0.23+, kernel 0.3.x) exposes it to client plugins, but older
@@ -40,6 +57,21 @@ try {
 
 /** Portal to <body> when react-dom is available; otherwise render in place. */
 const portal = (node) => (createPortal ? createPortal(node, document.body) : node)
+
+// Hosts without react-dom can still escape transformed/clipped ancestors via
+// the native top layer. Older webviews retain the inline fixed fallback.
+function floatingRef(ref) {
+  return (node) => {
+    ref.current = node
+    if (createPortal || !node?.showPopover || !node.isConnected) return
+    try {
+      node.setAttribute('popover', 'manual')
+      if (!node.matches(':popover-open')) node.showPopover()
+    } catch {
+      node.removeAttribute('popover')
+    }
+  }
+}
 
 /** Required services: slot registry, host connection (official skills API), sessions (workspace cwd fallback), input triggers (/ fuzzy source). */
 export const inject = ['slots', 'connection', 'sessions', 'inputTriggers']
@@ -397,6 +429,10 @@ const FONT_FAMILY = 'var(--dsw-font-family, -apple-system, BlinkMacSystemFont, "
 const popoverStyle = {
   position: 'fixed',
   width: '340px',
+  boxSizing: 'border-box',
+  padding: 0,
+  margin: 0,
+  inset: 'auto',
   maxWidth: 'calc(100vw - 16px)',
   maxHeight: '320px',
   display: 'flex',
@@ -406,7 +442,7 @@ const popoverStyle = {
   borderRadius: '12px',
   boxShadow: '0 8px 28px rgba(0,0,0,0.35)',
   overflow: 'hidden',
-  zIndex: 1000,
+  zIndex: 2147482999,
   fontFamily: FONT_FAMILY,
   fontSize: '14px',
   lineHeight: '24px',
@@ -485,6 +521,10 @@ const itemStyle = {
 }
 
 const nameStyle = {
+  maxWidth: '100%',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
   fontFamily: FONT_FAMILY,
   fontSize: '14px',
   fontWeight: 400,
@@ -550,6 +590,8 @@ const menuStyle = {
   position: 'fixed',
   zIndex: 2147483000,
   width: '208px',
+  margin: 0,
+  inset: 'auto',
   boxSizing: 'border-box',
   overflowY: 'auto',
   padding: '4px',
@@ -582,7 +624,7 @@ const menuItemStyle = {
   padding: '6px 10px',
   borderRadius: '6px',
   cursor: 'pointer',
-  whiteSpace: 'nowrap',
+  overflowWrap: 'anywhere',
 }
 
 /**
@@ -666,6 +708,11 @@ function SkillPickerButton(props) {
    * for them behind a small entry at the bottom-right instead, because a
    * section that is almost never used should not hold vertical space forever.
    */
+  const [, updateExtensions] = useState(0)
+  const [tab, setTab] = useState(null)
+  useEffect(() => extensions.subscribe(() => updateExtensions(x => x + 1)), [])
+  const tabs = extensions.tabs()
+  const extra = tabs.find(e => e.id === tab)
   const [view, setView] = useState('all')
   /** The search field is borderless now, so focus needs its own affordance. */
   const [searchFocus, setSearchFocus] = useState(false)
@@ -677,9 +724,12 @@ function SkillPickerButton(props) {
   const searchRef = useRef(null)
   const panelRef = useRef(null)
   const menuRef = useRef(null)
+  const bindPanel = React.useMemo(() => floatingRef(panelRef), [])
+  const bindMenu = React.useMemo(() => floatingRef(menuRef), [])
   const itemRefs = useRef([])
   /** Pending long-press timer for the touch path (see the menu below). */
   const longPressRef = useRef(0)
+  useEffect(() => () => window.clearTimeout(longPressRef.current), [open])
   /**
    * Panel coordinates measured from the ⚡ button (vertical) and the composer
    * column `[class*="composerSeat"]` (horizontal on desktop), recalculated when
@@ -765,57 +815,30 @@ function SkillPickerButton(props) {
     draftRef.current = props.input.draft
   }
 
-  const load = useCallback(async (force = false) => {
-    if (!force && (skills !== undefined || error !== undefined)) return
-    // Session identity comes from the slot's standard props; older kernels
-    // carried it as `props.session` (see ./session-view.js).
-    const sessionId = sessionIdOf(props)
-    try {
-      // Primary path: the official host skills API (same source as DSH's own
-      // `/` completion — session-scoped, covers user + project level).
-      if (typeof props.listSkills === 'function' && sessionId !== undefined) {
-        const listed = await props.listSkills(sessionId)
-        setSkills(Array.isArray(listed) ? listed : [])
-        setSource('official')
-        return
-      }
-    } catch (cause) {
-      console.warn('[dsh-skill-picker] official skills API failed, falling back to host route:', cause)
-    }
-    // Fallback path: the host's own scan route (official provider roots).
-    try {
-      const cwd = typeof props.cwd === 'string' && props.cwd !== '' ? `?cwd=${encodeURIComponent(props.cwd)}` : ''
-      const res = await fetch(`/dsh-skill-picker/skills${cwd}`, { headers: { accept: 'application/json' } })
-      const json = await res.json()
-      if (!json.ok) throw new Error(json.error || 'bad response')
-      const listed = Array.isArray(json.skills) ? json.skills : []
-      // The scan deliberately reports switched-off skills too (that is how the
-      // closed view can list them), but they must never enter THIS list.
-      setSkills(listed.filter((skill) => isUserFacingSkill(skill) && skill.disabled !== true))
+  const request = useRef(0)
+  const load = useCallback(async () => {
+    const seq = ++request.current
+    setError(undefined)
+    // One local scan provides management rows and the manager policy, including
+    // when the active list comes from the session-scoped official provider.
+    const [scan, rpc] = await Promise.allSettled([
+      readCatalog(props.cwd),
+      activeSessionId ? props.listSkills(activeSessionId) : undefined,
+    ])
+    if (seq !== request.current) return
+    const catalog = scan.value
+    setDisabledSkills((catalog?.skills ?? []).filter(skill => skill.disabled === true))
+    if (Array.isArray(rpc.value)) {
+      const hidden = new Set(catalog?.hidden ?? [])
+      setSkills(rpc.value.filter(skill => !hidden.has(skill.name)))
+      setSource('official')
+    } else if (catalog) {
+      setSkills(catalog.skills.filter(skill => isUserFacingSkill(skill) && !skill.disabled))
       setSource('host')
-    } catch (cause) {
-      setError(String(cause?.message ?? cause))
+    } else {
+      setError(String(scan.reason?.message ?? 'catalog unavailable'))
     }
-  }, [skills, error, props.listSkills, props.sessionId, props.session, props.cwd])
-
-  /**
-   * Load the disabled skills from the host's own scan.
-   *
-   * They are invisible to the official `skills/list` RPC, so this is the only
-   * way the panel can offer to switch one back on. Best-effort: without it the
-   * panel still works, it just cannot re-enable.
-   */
-  const loadDisabled = useCallback(async () => {
-    try {
-      const cwd = typeof props.cwd === 'string' && props.cwd !== '' ? `?cwd=${encodeURIComponent(props.cwd)}` : ''
-      const res = await fetch(`/dsh-skill-picker/skills${cwd}`, { headers: { accept: 'application/json' } })
-      const json = await res.json()
-      if (!json.ok) return
-      setDisabledSkills((Array.isArray(json.skills) ? json.skills : []).filter((skill) => skill.disabled === true))
-    } catch {
-      /* the disabled list is a convenience; the panel works without it */
-    }
-  }, [props.cwd])
+  }, [props.cwd, activeSessionId, props.listSkills])
 
   /**
    * Run one management action and report it under the list.
@@ -843,7 +866,7 @@ function SkillPickerButton(props) {
     } else if (action === 'reveal') {
       setNotice({ kind: 'ok', text: t('notice.revealed', { name }) })
     }
-    await Promise.all([load(true), loadDisabled()])
+    await load()
   }
 
   const undoUninstall = async (id) => {
@@ -856,7 +879,7 @@ function SkillPickerButton(props) {
       return
     }
     setNotice({ kind: 'ok', text: t('notice.undone') })
-    await Promise.all([load(true), loadDisabled()])
+    await load()
   }
 
   /**
@@ -866,7 +889,20 @@ function SkillPickerButton(props) {
   const openMenu = (event, skill, disabled) => {
     const viewport = visibleViewport(window)
     const { x, y } = contextMenuPosition(event.clientX, event.clientY, viewport, disabled)
-    setMenu({ x, y, skill, disabled, viewport })
+    setMenu((prev) => prev?.skill === skill && prev.x === x && prev.y === y
+      ? prev : { x, y, skill, disabled, viewport })
+  }
+
+  const menuHandlers = (skill, disabled) => {
+    const show = (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      openMenu(event, skill, disabled)
+    }
+    return {
+      onMouseDown: (event) => { if (event.button === 2) show(event) },
+      onContextMenu: show,
+    }
   }
 
   // Close the menu on any outside interaction — the same contract as a native
@@ -910,9 +946,11 @@ function SkillPickerButton(props) {
    */
   useEffect(() => {
     if (skills === undefined) return
+    const mode = slashEnhancementMode()
+    const status = mode === 'runtime' ? '官方源已增强' : mode === 'fallback' ? '备用源已注册' : '暂未注册'
     console.info(
       `[dsh-skill-picker] 技能列表 ${skills.length} 条，来源：${source === 'host' ? '本地扫描（官方 skills API 不可用）' : '官方 API'}`
-      + `；/ 增强：${slashEnhancementMode() === 'runtime' ? '运行时接管，已生效' : '未生效（见 issue #14）'}`,
+      + `；/ 增强：${status}`,
     )
   }, [skills, source])
 
@@ -930,8 +968,11 @@ function SkillPickerButton(props) {
       // the panel should not reopen inside the closed-skills view.
       setNotice(undefined)
       setView('all')
+      setQuery('')
+      setSkills(undefined)
+      setMenu(undefined)
+      setTab(null)
       void load()
-      void loadDisabled()
     }
     setOpen(!open)
   }
@@ -942,30 +983,29 @@ function SkillPickerButton(props) {
       try { return localStorage.getItem('dsh-skill-picker:shortcut') ?? 'Alt+K' } catch { return 'Alt+K' }
     },
     () => boxRef.current !== null && boxRef.current.getClientRects().length > 0,
-    () => { if (open) searchRef.current?.focus(); else toggle() },
+    () => { if (open) { setTab(null); searchRef.current?.focus() } else toggle() },
   ))
 
-  const pick = (name) => {
+  const insert = (text, name) => {
     // Draft source: the render-time mirror of the live input store (see the
     // `draftRef` sync above). Appending onto anything else risks overwriting
     // the user's typed draft with a stale snapshot.
     const draft = draftRef.current
     const separator = draft === '' || draft.endsWith(' ') || draft.endsWith('\n') ? '' : ' '
-    const next = `${draft}${separator}/${name} `
+    const next = `${draft}${separator}${text}`
     try {
-      if (typeof props.inputActions?.setDraft === 'function') {
-        props.inputActions.setDraft(next)
-      } else {
-        console.error('[dsh-skill-picker] inputActions.setDraft unavailable; draft not written:', next)
-      }
+      if (typeof props.inputActions?.setDraft !== 'function') throw new Error('setDraft unavailable')
+      props.inputActions.setDraft(next)
     } catch (cause) {
+      setNotice({ kind: 'err', text: t('notice.opFailed') })
       console.error('[dsh-skill-picker] setDraft failed:', cause)
+      return
     }
-
-    // Record usage for ordering (recent first, then frequent).
-    const nextUsage = { ...usage, [name]: { count: (usage[name]?.count ?? 0) + 1, lastUsed: Date.now() } }
-    setUsage(nextUsage)
-    saveUsage(nextUsage)
+    if (name) {
+      const nextUsage = { ...usage, [name]: { count: (usage[name]?.count ?? 0) + 1, lastUsed: Date.now() } }
+      setUsage(nextUsage)
+      saveUsage(nextUsage)
+    }
 
     setOpen(false)
     setQuery('')
@@ -983,6 +1023,7 @@ function SkillPickerButton(props) {
     })
   }
 
+  const pick = (name) => insert(`/${name} `, name)
   const togglePin = (name) => {
     const next = pinned.includes(name) ? pinned.filter((n) => n !== name) : [name, ...pinned]
     setPinned(next)
@@ -1014,7 +1055,7 @@ function SkillPickerButton(props) {
    */
   const disabledNames = new Set(disabledSkills.map((skill) => skill.name))
   const groups = groupByPinned(
-    (skills ?? []).filter((skill) => !disabledNames.has(skill.name)),
+    (skills ?? []).filter((skill) => !disabledNames.has(skill.name) && extensions.visible(skill, activeSessionId)),
     usage,
     pinned,
   )
@@ -1062,9 +1103,11 @@ function SkillPickerButton(props) {
   }, [active, filtered.length])
 
   const onKeyDown = (event) => {
+    if (event.nativeEvent?.isComposing || event.keyCode === 229) return
+    if (menu || ((extra || view === 'off') && event.key !== 'Escape')) return
     if (event.key === 'ArrowDown') {
       event.preventDefault()
-      setActive((i) => Math.min(i + 1, filtered.length - 1))
+      setActive((i) => Math.min(i + 1, Math.max(0, filtered.length - 1)))
     } else if (event.key === 'ArrowUp') {
       event.preventDefault()
       setActive((i) => Math.max(i - 1, 0))
@@ -1090,7 +1133,7 @@ function SkillPickerButton(props) {
       <button
         type="button"
         onClick={toggle}
-        title={`${t('btn.title')}${source === 'host' ? t('btn.title.local') : ''}${slashEnhancementMode() === 'runtime' ? t('btn.title.slash') : ''}`}
+        title={`${t('btn.title')}${source === 'host' ? t('btn.title.local') : ''}${slashEnhancementMode() === 'runtime' ? t('btn.title.slash') : slashEnhancementMode() === 'fallback' ? t('btn.title.fallback') : ''}`}
         aria-label={t('btn.aria')}
         style={{
           ...buttonStyle,
@@ -1100,7 +1143,35 @@ function SkillPickerButton(props) {
         <BoltIcon />
       </button>
       {open && portal(
-        <div ref={panelRef} data-dsh-skill-picker="1" style={{ ...popoverStyle, right: `${panelRight}px`, bottom: `${panelBottom}px` }}>
+        <div ref={bindPanel} data-dsh-skill-picker="1"
+          onKeyDown={event => {
+            if (event.key === 'Escape' && !event.defaultPrevented) onKeyDown(event)
+          }} style={{ ...popoverStyle, right: `${panelRight}px`, bottom: `${panelBottom}px`, maxHeight: `min(320px, calc(100vh - ${panelBottom + 8}px))` }}>
+          {tabs.length > 0 && (
+            <div style={{ display: 'flex', overflowX: 'auto', flexShrink: 0, padding: 6, gap: 6 }}>
+              {[{ id: null, label: t('tab.skills') }, ...tabs].map(({ id, label }) => (
+                <button key={id ?? ''} type="button" aria-pressed={id === (extra?.id ?? null)}
+                  style={{ ...buttonStyle, width: 'auto', padding: '0 8px', whiteSpace: 'nowrap',
+                    background: id === (extra?.id ?? null) ? 'rgba(128,128,128,.22)' : 'transparent' }}
+                  onClick={() => {
+                    setMenu(undefined)
+                    setTab(id)
+                    setView('all')
+                    setQuery('')
+                  }}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+          {extra ? (
+            <div style={listStyle}>
+              {extra.items.filter(validItem).map((item, index) => (
+                <button key={index} type="button" style={itemStyle} title={item.text}
+                  onClick={() => insert(item.text)}>{item.label}</button>
+              ))}
+            </div>
+          ) : <>
           <input
             ref={searchRef}
             value={query}
@@ -1128,11 +1199,7 @@ function SkillPickerButton(props) {
                     offFiltered.map((skill) => (
                       <div
                         key={`off-${skill.name}`}
-                        onContextMenu={(event) => {
-                          event.preventDefault()
-                          event.stopPropagation()
-                          openMenu(event, skill, true)
-                        }}
+                        {...menuHandlers(skill, true)}
                         onTouchStart={(event) => {
                           const touch = event.touches?.[0]
                           if (touch === undefined) return
@@ -1143,10 +1210,11 @@ function SkillPickerButton(props) {
                         }}
                         onTouchEnd={() => window.clearTimeout(longPressRef.current)}
                         onTouchMove={() => window.clearTimeout(longPressRef.current)}
+                        onTouchCancel={() => window.clearTimeout(longPressRef.current)}
                         style={{ ...itemStyle, flexDirection: 'column', alignItems: 'flex-start', opacity: 0.6 }}
                       >
-                        <span style={nameStyle}>{`/${skill.name}`}</span>
-                        <span style={descStyle}>{skill.description ?? ''}</span>
+                        <span style={nameStyle} title={[`/${skill.name}`, skill.description].filter(Boolean).join('\n')}>{`/${skill.name}`}</span>
+                        <span style={descStyle} title={skill.description ?? ''}>{skill.description ?? ''}</span>
                       </div>
                     ))
                   )
@@ -1162,14 +1230,7 @@ function SkillPickerButton(props) {
                         itemRefs.current[index] = el
                       }}
                       onClick={() => pick(skill.name)}
-                      onContextMenu={(event) => {
-                        // Right-click opens the actions menu; see the menu block
-                        // at the end of the panel. One glyph per row keeps the
-                        // list scannable.
-                        event.preventDefault()
-                        event.stopPropagation()
-                        openMenu(event, skill, false)
-                      }}
+                      {...menuHandlers(skill, false)}
                       onTouchStart={(event) => {
                         // A phone has no right button: long-press opens the same
                         // menu. Cancelled by any movement, so scrolling a long
@@ -1183,6 +1244,7 @@ function SkillPickerButton(props) {
                       }}
                       onTouchEnd={() => window.clearTimeout(longPressRef.current)}
                       onTouchMove={() => window.clearTimeout(longPressRef.current)}
+                      onTouchCancel={() => window.clearTimeout(longPressRef.current)}
                       onMouseEnter={(event) => {
                         setActive(index)
                         event.currentTarget.style.background = 'var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,0.12))'
@@ -1200,8 +1262,8 @@ function SkillPickerButton(props) {
                       }}
                     >
                       <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '2px', flex: '1', minWidth: '0' }}>
-                        <span style={nameStyle}>{`/${skill.name}`}</span>
-                        <span style={descStyle}>{skill.description ?? ''}</span>
+                        <span style={nameStyle} title={[`/${skill.name}`, skill.description].filter(Boolean).join('\n')}>{`/${skill.name}`} {extensions.badges(skill, activeSessionId)}</span>
+                        <span style={descStyle} title={skill.description ?? ''}>{skill.description ?? ''}</span>
                       </span>
                       {/* No pin glyph on the row any more: 置顶/取消置顶 lives in
                           the right-click menu, and the 置顶 group already shows
@@ -1323,7 +1385,9 @@ function SkillPickerButton(props) {
                   rendering on a host that does not expose react-dom.) */}
               {menu !== undefined && portal(
                 <div
-                  ref={menuRef}
+                  ref={bindMenu}
+                  data-dsh-skill-menu="1"
+                  onContextMenu={(event) => { event.preventDefault(); event.stopPropagation() }}
                   style={{ ...menuStyle, left: `${menu.x}px`, top: `${menu.y}px`, maxWidth: `${Math.max(0, menu.viewport.width - 16)}px`, maxHeight: `${Math.max(0, menu.viewport.height - 16)}px` }}
                   onPointerDown={(event) => event.stopPropagation()}
                 >
@@ -1388,6 +1452,7 @@ function SkillPickerButton(props) {
                 </div>)}
             </>
           )}
+          </>}
         </div>
       )}
     </div>
@@ -1396,30 +1461,42 @@ function SkillPickerButton(props) {
 
 /** Apply the browser half: register the picker into the composer tool row. */
 export function apply(ctx) {
+  ctx.effect(() => {
+    window.dshSkillPicker = extensions.api
+    window.dispatchEvent(new Event('dsh-skill-picker:ready'))
+    return () => {
+      if (window.dshSkillPicker === extensions.api) delete window.dshSkillPicker
+    }
+  }, 'dsh-skill-picker: optional extension slots')
+
   // Pull the shared pinned/usage state as early as possible: the `/` menu ranks
   // during render from the localStorage mirror, so the mirror has to be filled
   // before the user can type a slash. Best-effort — on failure the picker keeps
   // working from whatever this browser already had.
   void syncSharedState()
 
-  // Primary skill source: the official host skills API. In DSH 0.1.2-alpha.x
-  // the RPC moved from `connection.api.skills` (rc.x) to `remote.skills`
-  // (used by the official ui-skill plugin); try both before falling back.
+  // New Cordis versions require explicit access to both services. Keep this
+  // injection separate so kernels with only connection.api can still mount.
+  let remoteSkills
+  ctx.inject?.(['remote', 'remote.skills'], (scope) => {
+    const api = scope.remote.skills
+    scope.effect(() => {
+      remoteSkills = api
+      return () => { if (remoteSkills === api) remoteSkills = undefined }
+    }, 'dsh-skill-picker: session skills API')
+  })
+
   const listSkills = async (sessionId) => {
-    const remoteSkills = ctx.remote?.skills
-    const connectionSkills = ctx.connection?.api?.skills
-    const skills = remoteSkills ?? connectionSkills
-    if (skills === undefined || typeof skills.list !== 'function') {
-      throw new Error('skills RPC unavailable (remote.skills / connection.api.skills)')
+    const api = remoteSkills ?? ctx.connection?.api?.skills
+    if (typeof api?.list !== 'function') throw new Error('skills RPC unavailable')
+    const response = await api.list({ sessionId }, AbortSignal.timeout(8000))
+    const result = response?.result ?? response
+    if (!result?.ok || !Array.isArray(result.value?.skills)) {
+      throw new Error(result?.error?.message ?? 'invalid skills/list response')
     }
-    const controller = new AbortController()
-    const { result } = await skills.list({ sessionId }, controller.signal)
-    if (!result.ok) throw new Error(`skill.list failed: ${result.error?.code}: ${result.error?.message}`)
-    const raw = result.value?.skills ?? []
-    // The host already filters user-invocable skills out of this payload; keep
-    // the guard here too so the panel can never offer a skill the official `/`
-    // menu hides, whatever shape a future kernel ships on the wire (issue #10).
-    return raw.filter(isUserFacingSkill).map((skill) => ({ name: skill.name, description: skill.description ?? '' }))
+    return result.value.skills.filter(isUserFacingSkill).map((skill) => ({
+      name: skill.name, description: skill.description ?? '',
+    }))
   }
 
   // Legacy workspace-cwd source: the Session list snapshot still carried a
@@ -1456,6 +1533,7 @@ export function apply(ctx) {
       const cwd = useWorkspaceCwd(props)
       return React.createElement(SkillPickerButton, {
         ...props,
+        key: JSON.stringify([sessionIdOf(props), cwd || legacyCwd]),
         cwd: cwd === '' ? legacyCwd : cwd,
         listSkills,
       })
@@ -1529,14 +1607,28 @@ export function apply(ctx) {
   ctx.effect(() => {
     const inputTriggers = ctx.inputTriggers ?? ctx.get?.('inputTriggers')
     if (inputTriggers === undefined) return () => {}
+    const cwdFor = session => session?.cwd
+      || ctx.sessions.list.getSnapshot()?.byId?.[session?.sessionId]?.cwd || legacyCwd
     return installSlashFuzzy(inputTriggers, {
+      filter(items, session) {
+        const hidden = visibility.get(cwdFor(session))
+        const apply = names => items.filter(item => !names.has(item.name)
+          && extensions.visible(item, session?.sessionId))
+        return hidden instanceof Set ? apply(hidden) : hidden.then(apply)
+      },
       // Rank the official display items ({name, description}) by the same rule
       // the bolt panel uses, so the two lists agree on order as well as match.
       rank: (items, query) => rankPickerItems(items, query),
       // `order: 2` (official) → `-1`: the skill group sorts above commands.
       order: -1,
       onPick: trackPick,
-      list: (session) => listSkills(session?.sessionId),
+      async list(session) {
+        try { return await listSkills(session?.sessionId) }
+        catch {
+          const catalog = await readCatalog(cwdFor(session))
+          return catalog.skills.filter(skill => isUserFacingSkill(skill) && !skill.disabled)
+        }
+      },
     })
   }, 'dsh-skill-picker: runtime takeover of the official / skill source')
 }

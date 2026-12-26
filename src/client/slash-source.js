@@ -261,8 +261,20 @@ export function wrapSkillSource(source, hooks = {}) {
     hadOnPick: Object.hasOwn(source, 'onPick'),
   }
   const taken = []
+  function undoChanges() {
+    if (taken.includes('candidates') && source.candidates === wrappedCandidates) source.candidates = original.candidates
+    if (taken.includes('order') && source.order === order) {
+      if (original.hadOrder) source.order = original.order
+      else delete source.order
+    }
+    if (taken.includes('onPick') && source.onPick === wrappedPick) {
+      if (original.hadOnPick) source.onPick = original.onPick
+      else delete source.onPick
+    }
+    delete source[WRAPPED]
+  }
 
-  const wrappedCandidates = typeof rank === 'function' && typeof original.candidates === 'function'
+  const wrappedCandidates = (typeof rank === 'function' || typeof hooks.filter === 'function') && typeof original.candidates === 'function'
     ? async function candidates(projection, args) {
         const options = args ?? {}
         const query = String(options.query ?? '').trim()
@@ -276,15 +288,7 @@ export function wrapSkillSource(source, hooks = {}) {
         if (cached !== undefined) {
           noteDiag({ mode: 'runtime', servedFromCache: true, sessionId: cacheKey, query })
           refreshCache(cacheKey, original.candidates, this, projection, options)
-          try {
-            // Rank even for an empty query: that is what puts the pinned skills
-            // on top, exactly like the ⚡ panel. Returning the official list
-            // untouched here made the two lists disagree — the menu looked
-            // alphabetical while the panel led with 置顶.
-            return rank(cached, query)
-          } catch {
-            return cached
-          }
+          return filterAndRank(hooks, cached, projection, query)
         }
 
         const everything = await original.candidates.call(this, projection, { ...options, query: '' })
@@ -296,12 +300,7 @@ export function wrapSkillSource(source, hooks = {}) {
           noteDiag({ mode: 'runtime', servedFromCache: false, sessionId: cacheKey, primed: true, count: everything.length })
         }
         if (!Array.isArray(everything)) return everything
-        try {
-          return rank(everything, query)
-        } catch {
-          // Ranking is an enhancement: a picker bug must never break the menu.
-          return everything
-        }
+        return filterAndRank(hooks, everything, projection, query)
       }
     : undefined
 
@@ -333,7 +332,7 @@ export function wrapSkillSource(source, hooks = {}) {
     }
   } catch {
     try {
-      delete source[WRAPPED]
+      undoChanges()
     } catch {
       /* nothing left to undo */
     }
@@ -363,18 +362,12 @@ export function wrapSkillSource(source, hooks = {}) {
 
   return () => {
     try {
-      if (taken.includes('candidates')) source.candidates = original.candidates
-      if (taken.includes('order')) {
-        if (original.hadOrder) source.order = original.order
-        else delete source.order
-      }
-      if (taken.includes('onPick')) {
-        if (original.hadOnPick) source.onPick = original.onPick
-        else delete source.onPick
-      }
-      delete source[WRAPPED]
+      undoChanges()
       enhancementMode = undefined
-      if (takenOverSource === source) takenOverSource = undefined
+      if (takenOverSource === source) {
+        takenOverSource = undefined
+        itemCache.clear()
+      }
       // The cache deliberately SURVIVES a re-install: after a hot reload the
       // first menu open should still be served instantly instead of losing the
       // settle race once more.
@@ -399,7 +392,7 @@ export function wrapSkillSource(source, hooks = {}) {
  * @returns a source object for `inputTriggers.registerSource`.
  */
 function fallbackSource(hooks) {
-  const { rank, onPick, list } = hooks
+  const { onPick, list } = hooks
   return {
     trigger: SKILL_SOURCE.trigger,
     name: SKILL_SOURCE.name,
@@ -407,9 +400,10 @@ function fallbackSource(hooks) {
     async candidates(session, args) {
       const options = args ?? {}
       const query = String(options.query ?? '').trim()
-      const items = await list(session)
+      let items
+      try { items = await list(session) } catch { return [] }
       if (!Array.isArray(items)) return []
-      return typeof rank === 'function' ? rank(items, query) : items
+      return filterAndRank(hooks, items, session, query)
     },
     onPick(args) {
       const name = args?.candidate?.name
@@ -457,6 +451,7 @@ export function installSlashFuzzy(inputTriggers, hooks = {}, options = {}) {
             try {
               const unregister = register.call(inputTriggers, fallbackSource(hooks))
               restore = () => {
+                enhancementMode = undefined
                 try { if (typeof unregister === 'function') unregister() } catch { /* already gone */ }
               }
               enhancementMode = 'fallback'
@@ -495,4 +490,17 @@ export function installSlashFuzzy(inputTriggers, hooks = {}, options = {}) {
     restore?.()
     restore = undefined
   }
+}
+
+// Keep the immediate path synchronous when the session's visibility is warm.
+function filterAndRank(hooks, items, session, query) {
+  const finish = (filtered) => {
+    const allowed = Array.isArray(filtered) ? filtered : items
+    try { return hooks.rank ? hooks.rank(allowed, query) : allowed }
+    catch { return allowed }
+  }
+  try {
+    const filtered = hooks.filter?.(items.slice(), session)
+    return filtered?.then ? filtered.then(finish, () => finish(items)) : finish(filtered)
+  } catch { return finish(items) }
 }

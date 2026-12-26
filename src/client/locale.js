@@ -12,6 +12,8 @@
 
 const dicts = {
   zh: {
+    'btn.title.fallback': '　·　/ 备用技能源',
+    'tab.skills': '技能',
     'group.pinned': '置顶',
     'group.recent': '最近使用',
     'group.all': '全部',
@@ -48,6 +50,8 @@ const dicts = {
     'menu.uninstall': '卸载（移入备份，可撤回）',
   },
   en: {
+    'btn.title.fallback': '  ·  / fallback skill source',
+    'tab.skills': 'Skills',
     'group.pinned': 'Pinned',
     'group.recent': 'Recently used',
     'group.all': 'All',
@@ -84,6 +88,8 @@ const dicts = {
     'menu.uninstall': 'Remove (to backup, can undo)',
   },
   ru: {
+    'btn.title.fallback': '  ·  / резервный источник навыков',
+    'tab.skills': 'Навыки',
     'group.pinned': 'Закреплённые',
     'group.recent': 'Недавние',
     'group.all': 'Все',
@@ -135,7 +141,7 @@ export function t(key, params = {}) {
   const dict = dicts[lang] ?? dicts.zh
   let text = dict[key] ?? dicts.zh[key] ?? key
   for (const [name, value] of Object.entries(params)) {
-    text = text.replaceAll(`{${name}}`, String(value))
+    text = text.replaceAll(`{${name}}`, () => String(value))
   }
   return text
 }

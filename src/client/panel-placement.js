@@ -19,7 +19,8 @@ export const MOBILE_BREAKPOINT = 768
  *   viewports (`< 768px`), aligned to the right gutter with `maxWidth` cap.
  */
 export function computePanelPlacement({ innerWidth, innerHeight, buttonRect, seatRect }) {
-  const bottom = Math.max(64, Math.round(innerHeight - buttonRect.top + VIEWPORT_GUTTER))
+  const bottom = Math.min(Math.max(VIEWPORT_GUTTER, innerHeight - 184),
+    Math.max(64, Math.round(innerHeight - buttonRect.top + VIEWPORT_GUTTER)))
   if (innerWidth < MOBILE_BREAKPOINT) {
     return { bottom, right: VIEWPORT_GUTTER }
   }

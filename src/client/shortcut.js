@@ -1,8 +1,9 @@
 export function matchesShortcut(event, configured) {
-  if (configured.toLowerCase() === 'off' || event.repeat || event.isComposing || event.defaultPrevented || event.getModifierState?.('AltGraph')) return false
+  if (typeof configured !== 'string' || configured.toLowerCase() === 'off' || event.repeat || event.isComposing || event.defaultPrevented || event.getModifierState?.('AltGraph')) return false
   const parts = configured.toLowerCase().split('+').map((part) => part.trim())
   const key = parts.pop()
-  const keyMatches = /^[a-z]$/.test(key) && event.code ? event.code === 'Key' + key.toUpperCase() : event.key.toLowerCase() === key
+  if (!key || !parts.length || parts.some(part => !['ctrl', 'shift', 'alt', 'meta'].includes(part))) return false
+  const keyMatches = /^[a-z]$/.test(key) && event.code ? event.code === 'Key' + key.toUpperCase() : event.key?.toLowerCase() === key
   return keyMatches && event.altKey === parts.includes('alt')
     && event.ctrlKey === parts.includes('ctrl') && event.metaKey === parts.includes('meta')
     && event.shiftKey === parts.includes('shift')

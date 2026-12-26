@@ -3,7 +3,7 @@
 [![npm version](https://img.shields.io/npm/v/dsh-skill-picker.svg)](https://www.npmjs.com/package/dsh-skill-picker)
 [![license](https://img.shields.io/npm/l/dsh-skill-picker.svg)](https://github.com/a735624258/dsh-skill-picker/blob/main/LICENSE)
 
-**[Русский](README.ru.md)** · **[English](README.md)** · **[简体中文](README.md)**
+**[Русский](README.ru.md)** · **[扩展接口](docs/extensions.md)**
 
 > **给 DSH 的输入框加一个 ⚡ 按钮：点开是你装过的全部技能（带说明），搜一下、点一下，`/技能名` 就进了发送框，DSH 自己把技能加载起来执行。**
 
@@ -11,10 +11,10 @@
 
 | | |
 |---|---|
-| 当前版本 | v0.5.29 |
+| 当前版本 | v0.6.0 |
 | 许可 | MIT |
 | 平台 | DSH 网页端 / 桌面端（Electron）/ 手机浏览器 |
-| 内核 | DSH `0.1.x` 与 `0.2.x`（见 [4.4](#44-兼容性与注意事项)） |
+| 内核 | DSH `0.1.x`、`0.2.x` 和部分 `0.3.0` 候选版（见 [4.4](#44-兼容性与注意事项)） |
 
 ---
 
@@ -48,7 +48,7 @@ DSH 本来就会认 `/技能名` 这个手势 —— 你在消息里写 `/ji-zha
 
 例子：点 ⚡ → 搜 `jiyi` → 点 `/ji-zhang` → 打上「今天午饭 12 块」→ 发送。
 
-窄屏（小于 768px）右侧栏全屏展开时会遮住 ⚡ 按钮；先关闭侧栏再打开技能面板。
+右侧栏展开后，面板会跟随对话区。窄屏上按钮被挡住时可以按 **Alt+K**。鼠标停在技能名或描述上可看全文，已关闭列表也支持。
 
 | 操作 | 效果 |
 |---|---|
@@ -64,14 +64,14 @@ DSH 本来就会认 `/技能名` 这个手势 —— 你在消息里写 `/ji-zha
 
 ### 4.1 三条路，按需要选一条
 
-1. **要最新版** —— GitHub 直装（git 依赖直接拉最新 commit，不受 npm 24 小时门禁影响）
+1. **安装 v0.6.0**。从 [GitHub Release](https://github.com/a735624258/dsh-skill-picker/releases/tag/v0.6.0) 下载 `dsh-skill-picker-0.6.0.tgz`，在下载目录运行以下命令。桌面端把 `web` 改成对应的 `desktop` 配置。
    ```sh
-   dsh plugin --profile web add "git+ssh://git@github.com:a735624258/dsh-skill-picker.git"
+   dsh plugin --profile web add ./dsh-skill-picker-0.6.0.tgz
    ```
-2. **要 npm 正式版** —— 先查版本号，再按版本号装（**别用裸名**）
+2. **从 npm 安装**。先查看可用版本。如果尚未列出 0.6.0，请用上面的安装包。
    ```sh
-   npm view dsh-skill-picker version                      # 例如 0.5.28
-   dsh plugin --profile web add dsh-skill-picker@0.5.28
+   npm view dsh-skill-picker versions
+   dsh plugin --profile web add dsh-skill-picker@0.6.0
    ```
 3. **要改代码** —— clone 下来用 link 模式装
    ```sh
@@ -79,7 +79,7 @@ DSH 本来就会认 `/技能名` 这个手势 —— 你在消息里写 `/ji-zha
    dsh plugin --profile web add link:/path/to/dsh-skill-picker
    ```
 
-> ⚠️ 裸名安装（`add dsh-skill-picker`）在新版本发布后 **24 小时内**会被 pnpm 的 `minimumReleaseAge` 门禁拦下、**自动落回旧版**。照上面三条走就不会装错。
+使用裸包名安装时，包管理器的版本发布时间限制可能导致旧版被选中。安装后请在插件页核对版本。
 
 ### 4.2 装完必须重启
 
@@ -103,6 +103,7 @@ host 路由是**进程启动时加载**的，只开个新标签页不生效：
 |---|---|
 | `0.1.0-rc.6` ~ `0.1.x` | 支持 |
 | `0.2.0-rc.1` / `rc.2` 及 `0.2.x` | 支持（当前主用、实测） |
+| `0.3.0-rc.2` / `0.3.0-rc.4` | Windows 11 上用独立 Web 配置验证过 ⚡ 和 `/`，未覆盖全部 Electron 构建 |
 | `1.0.0` 及以上 | 需要重新确认 |
 
 1. **peer 范围写得宽是故意的** —— `^0.1.0-rc.6 || >=0.2.0-rc.1 <1.0.0-0`。内核包与内核锁步同版本，钉死一个小版本线会让插件在内核升级时被**误拒**（日志一句 `skipping profile bundle`，表现是 ⚡ 按钮凭空消失）
@@ -111,6 +112,12 @@ host 路由是**进程启动时加载**的，只开个新标签页不生效：
 4. **桌面端无需任何手工处理**（v0.5.15 起）：官方技能 UI 在 `app.asar` 里还是普通目录都不影响
 5. **手机端需配套** —— `dsh-pocket` 的「切会话不抢焦点」补丁与本插件的 `window.__dshSkillPickerFocusing` 豁免牌是一对，只装一边会出现「切会话抢焦点」或「插完技能光标不回」
 6. **暂不支持**自定义技能目录（官方 `customSkillDirs`）—— 欢迎 PR
+
+### 4.5 管理插件和扩展
+
+如果安装了 `@michengai/dsh-skills-manager`，重新打开 ⚡ 后将按管理面板状态隐藏软停用的技能。`/` 菜单共用这套过滤。软停用项请回到原管理面板恢复。选择器不会改写管理插件的状态文件。
+
+官方技能菜单缺失时，等待约 10 秒，选择器会在支持注册的宿主上补上技能分组。其他插件可以增加工作流标签、短标记或候选过滤，详见[扩展示例与兼容范围](docs/extensions.md)。
 
 ## 5、它是怎么做到的
 
@@ -171,13 +178,11 @@ dsh-skill-picker/
 
 ## 更新日志
 
-最近 3 个版本：
+- **v0.6.0** 支持 Alt+K、侧栏避让、右键菜单边界、悬停全文、中英俄界面、管理状态同步和扩展接口。
+- **v0.5.31** 修复右键菜单位置，兼容未提供 ReactDOM 的宿主。
+- **v0.5.30** 官方源缺失时补上斜杠菜单的技能分组。
 
-- **v0.5.29** —— 官方插件页显示「技能选择器」+ 中文说明，可用中文搜到
-- **v0.5.28** —— 新置顶的技能排到「置顶」分组的最前面
-- **v0.5.27** —— 手机端「插完技能光标不回」的配套豁免牌
-
-各版本说明（版本速览 + 13 个版本的详细说明）见 **[CHANGELOG.md](CHANGELOG.md)**。
+[完整更新日志](CHANGELOG.md)
 
 ---
 

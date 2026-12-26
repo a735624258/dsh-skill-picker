@@ -22,6 +22,7 @@ import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
+import { projectKeySuffix, readManagerPolicy } from './manager-policy.js'
 import { isDirectoryEntry } from './dir-entry.js'
 import { dshHome, healUiSkillPatches, revertUiSkillPatches } from './patch-ui-skill.js'
 import {
@@ -161,7 +162,7 @@ function isUserInvocableSkill(meta, content) {
 }
 
 /** Scan one skill directory into the map; never throws (missing dir is a no-op). */
-async function scanSkillsDirInto(map, dir) {
+async function scanSkillsDirInto(map, dir, key, allow, hidden) {
   let entries
   try {
     entries = await readdir(dir, { withFileTypes: true })
@@ -198,6 +199,11 @@ async function scanSkillsDirInto(map, dir) {
     // official `/` menu hides and that the `/name` gesture then refuses to load
     // (issue #10).
     if (!isUserInvocableSkill(meta, content)) continue
+    const name = meta.name ?? entry.name
+    if (!disabled && allow && !allow(key, dir, name)) {
+      hidden.add(name)
+      continue
+    }
     // Later writes win, so project-level skills override same-named user skills.
     map.set(meta.name ?? entry.name, {
       name: meta.name ?? entry.name,
@@ -220,14 +226,29 @@ async function scanSkillsDirInto(map, dir) {
  * @returns the deduplicated, name-sorted skill list.
  */
 export async function scanSkills(cwd) {
+  return (await scanCatalog(cwd)).skills
+}
+
+export async function scanCatalog(cwd, visibilityOnly = false) {
+  const allow = await readManagerPolicy(dshHome())
+  if (visibilityOnly && !allow) return { hidden: [] }
   const map = new Map()
-  await scanSkillsDirInto(map, userAgentsSkillsDir())
-  await scanSkillsDirInto(map, userSkillsDir())
+  const hidden = new Set()
+  const scan = (dir, key) => scanSkillsDirInto(map, dir, key, allow, hidden)
+  await scan(userAgentsSkillsDir(), 'agents')
+  await scan(userSkillsDir(), 'dsh')
   if (typeof cwd === 'string' && cwd !== '') {
-    await scanSkillsDirInto(map, path.join(cwd, '.agents', 'skills'))
-    await scanSkillsDirInto(map, path.join(cwd, '.dsh', 'skills'))
+    const suffix = allow ? await projectKeySuffix(cwd) : ''
+    await scan(path.join(cwd, '.agents', 'skills'), `project-agents:${suffix}`)
+    await scan(path.join(cwd, '.dsh', 'skills'), `project-dsh:${suffix}`)
   }
-  return [...map.values()].sort((a, b) => a.name.localeCompare(b.name))
+  // A visible copy in another root still owns the same slash gesture.
+  for (const skill of map.values()) {
+    if (skill.disabled) hidden.add(skill.name)
+    else hidden.delete(skill.name)
+  }
+  const skills = [...map.values()].sort((a, b) => a.name.localeCompare(b.name))
+  return { skills, hidden: [...hidden] }
 }
 
 /**
@@ -506,9 +527,10 @@ export function apply(ctx) {
         }
         // cwd query carries the active session's workspace root from the client.
         const cwd = url.searchParams.get('cwd') ?? undefined
-        const skills = await scanSkills(cwd)
+        const visibilityOnly = url.pathname === '/dsh-skill-picker/visibility'
+        const { skills, hidden } = await scanCatalog(cwd, visibilityOnly)
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
-        res.end(JSON.stringify({ ok: true, complete: true, skills }))
+        res.end(JSON.stringify(visibilityOnly ? { ok: true, hidden } : { ok: true, complete: true, skills, hidden }))
       } catch (error) {
         res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' })
         res.end(JSON.stringify({ ok: false, error: String(error?.message ?? error) }))
